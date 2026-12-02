@@ -91,6 +91,19 @@
   #mute { position:fixed; top:10px; right:10px; z-index:5; padding:6px 12px; }
   #fx { position:fixed; inset:0; pointer-events:none; z-index:9; }
   @media (prefers-reduced-motion:reduce) { *, *::before { animation:none !important; transition:none !important; } }
+
+  /* Leaderboard */
+  body { padding-top:56px; }
+  #who { position:fixed; top:10px; left:10px; z-index:5; padding:6px 12px; max-width:55vw; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #modal { position:fixed; inset:0; z-index:20; background:#000b; display:flex; align-items:center; justify-content:center; padding:16px; }
+  #modal .qbox { width:100%; max-width:440px; max-height:85vh; overflow:auto; }
+  .mh { font-family:var(--disp); font-weight:400; color:var(--accent); margin:0 0 8px; }
+  .lbrow { display:grid; grid-template-columns:42px 1fr auto; gap:2px 8px; align-items:center; background:#0b0420; border:2px solid #9b83ff; border-radius:12px; padding:8px 12px; margin-bottom:8px; }
+  .lbrow.me { border-color:var(--accent); background:#2a1470; }
+  .lbn { font-family:var(--disp); color:var(--accent); font-size:1.1rem; }
+  .lbname { font-weight:600; overflow:hidden; text-overflow:ellipsis; }
+  .lbsc { font-family:var(--disp); font-size:.85rem; color:var(--good); }
+  .lbsub { grid-column:2/4; font-size:.78rem; color:var(--muted); }
 </style>
 </head>
 <body>
@@ -99,6 +112,7 @@
 
 <!-- HOME -->
 <div class="wrap" id="home">
+  <div class="row" style="margin:0 0 14px"><button class="btn" id="lbHomeBtn">🏆 Overall leaderboard</button></div>
   <input class="search" id="search" placeholder="Search categories...">
   <div class="grid" id="grid"></div>
 </div>
@@ -112,6 +126,7 @@
   <div class="row tabs">
     <button class="btn on" id="tabCards">🃏 Flashcards</button>
     <button class="btn" id="tabQuiz">📝 Quiz</button>
+    <button class="btn" id="tabLb">🏆 Leaderboard</button>
   </div>
 
   <!-- Flashcards mode -->
@@ -196,13 +211,22 @@
       <h2>Quiz finished!</h2>
       <div class="final" id="qzFinal"></div>
       <p class="e" id="qzMsg"></p>
+      <p class="e" id="qzLb"></p>
       <div class="row">
         <button class="btn good" id="qzRetry">Retry all</button>
         <button class="btn bad hidden" id="qzRetryMissed">Retry missed only</button>
         <button class="btn" id="qzChange">Change quiz type</button>
+        <button class="btn" id="qzBoard">🏆 Leaderboard</button>
       </div>
     </div>
   </div>
+
+  <!-- Leaderboard -->
+  <div id="lbPanel" class="hidden"><div class="qbox">
+    <div class="setlabel">🏆 Top players · this reviewer</div>
+    <p class="e" id="lbNote" style="font-size:.85rem"></p>
+    <div id="lbList"></div>
+  </div></div>
 
   <div class="row hidden" id="srcRow">
     <button class="btn" id="srcToggle">📄 Show original PDF</button>
@@ -503,7 +527,7 @@ $("srcToggle").onclick = ()=>{
 };
 $("search").oninput = renderHome;
 document.addEventListener("keydown", e=>{
-  if(!deckData || e.target.tagName==="INPUT") return;
+  if(!deckData || mode==="lb" || e.target.tagName==="INPUT") return;
   if(mode==="cards"){
     if(e.code==="Space"){ e.preventDefault(); flip(); }
     else if(e.key==="ArrowRight") go(1);
@@ -597,6 +621,135 @@ function startTimer(){
 }
 const _showQ = showQ;
 showQ = function(){ _showQ(); startTimer(); };
+/* ---------- Leaderboard ---------- */
+// To share scores between everyone, paste your Firebase Realtime Database URL here
+// (e.g. "https://my-reviewer-default-rtdb.firebaseio.com"). Empty = scores stay on this device only.
+const LB_URL = "";
+const LB_LOCAL = "reviewer-scores";
+let player = (localStorage.getItem("reviewer-player")||"").trim();
+let lbOK = true;
+const cleanName = s => s.replace(/\s+/g," ").trim().slice(0,20);
+const pct = x => x.score/x.total;
+const cmpScore = (a,b) => pct(b)-pct(a) || b.total-a.total || a.ts-b.ts;
+function mk(tag, cls, text){ const e = document.createElement(tag); if(cls) e.className = cls; if(text!=null) e.textContent = text; return e; }
+
+async function lbAll(){
+  let rows = [];
+  if(LB_URL){
+    const r = await fetch(LB_URL.replace(/\/$/,"") + "/scores.json");
+    if(!r.ok) throw new Error("fetch failed");
+    const o = (await r.json()) || {};
+    Object.values(o).forEach(d => Object.values(d||{}).forEach(x => rows.push(x)));
+  } else rows = JSON.parse(localStorage.getItem(LB_LOCAL)||"[]");
+  return rows.filter(x => x && typeof x.name==="string" && typeof x.deck==="string" && Number.isFinite(x.score) && Number.isFinite(x.total) && x.total>0 && x.score>=0 && x.score<=x.total);
+}
+async function lbAdd(rec){
+  if(LB_URL){
+    const r = await fetch(LB_URL.replace(/\/$/,"") + "/scores/" + encodeURIComponent(rec.deck) + ".json", { method:"POST", body:JSON.stringify(rec) });
+    if(!r.ok) throw new Error("save failed");
+    return;
+  }
+  const a = JSON.parse(localStorage.getItem(LB_LOCAL)||"[]"); a.push(rec); localStorage.setItem(LB_LOCAL, JSON.stringify(a));
+}
+// best run per player, ranked
+function bestBy(rows){
+  const m = new Map();
+  rows.forEach(x => { const k = x.name.trim().toLowerCase(), p = m.get(k); if(!p || cmpScore(x,p) < 0) m.set(k, x); });
+  return [...m.values()].sort(cmpScore);
+}
+
+/* name prompt + player chip + modal */
+const modal = mk("div"); modal.id = "modal"; modal.className = "hidden";
+const mbox = mk("div","qbox"); modal.appendChild(mbox); document.body.appendChild(modal);
+const closeModal = () => modal.classList.add("hidden");
+const who = mk("button","btn"); who.id = "who"; who.onclick = () => askName(true); document.body.appendChild(who);
+const paintWho = () => who.textContent = player ? "👤 " + player + " ✎" : "👤 Set name";
+function askName(cancelable){
+  mbox.innerHTML = "";
+  mbox.append(mk("h2","mh","Who's playing? 🎤"), mk("p","e","Your name will show on the leaderboard."));
+  const inp = mk("input","search"); inp.placeholder = "Your name"; inp.maxLength = 20; inp.value = player; inp.autocomplete = "off";
+  const save = mk("button","btn good","Let's go!");
+  const go = () => { const n = cleanName(inp.value); if(!n){ inp.focus(); return; } player = n; localStorage.setItem("reviewer-player", n); paintWho(); closeModal(); };
+  save.onclick = go; inp.onkeydown = e => { if(e.key==="Enter") go(); };
+  const row = mk("div","row"); row.append(save);
+  if(cancelable && player){ const c = mk("button","btn","Cancel"); c.onclick = closeModal; row.append(c); }
+  mbox.append(inp, row); modal.classList.remove("hidden"); inp.focus();
+}
+
+/* rendering */
+function drawBoard(box, rows){
+  box.innerHTML = "";
+  if(!rows.length){ box.append(mk("p","e center","No scores yet. Be the first! 🏆")); return; }
+  const medals = ["🥇","🥈","🥉"];
+  rows.forEach((r,k) => {
+    const d = mk("div", "lbrow" + (player && r.name.toLowerCase()===player.toLowerCase() ? " me" : ""));
+    d.append(mk("span","lbn",medals[k]||String(k+1)), mk("span","lbname",r.name), mk("span","lbsc",r.main));
+    if(r.sub) d.append(mk("span","lbsub",r.sub));
+    box.append(d);
+  });
+}
+async function showBoard(){
+  const box = $("lbList"); box.textContent = "Loading…";
+  $("lbNote").textContent = LB_URL ? "" : "Offline mode: scores are only saved on this device.";
+  try{
+    const rows = bestBy((await lbAll()).filter(x => x.deck===deckData.id)).map(x => ({
+      name:x.name, main:`${x.score}/${x.total} · ${Math.round(pct(x)*100)}%`,
+      sub:(TYPE_LABEL[x.type]||"Mixed") + (x.time ? ` · ${x.time}s timer` : "")
+    }));
+    drawBoard(box, rows);
+  }catch(e){ box.textContent = "Couldn't load the leaderboard. Check your internet."; }
+}
+async function showOverall(){
+  mbox.innerHTML = "";
+  mbox.append(mk("h2","mh","🏆 Overall Leaderboard"), mk("p","e","Total correct answers, counting each player's best run per reviewer."));
+  const list = mk("div","", "Loading…"), row = mk("div","row"), c = mk("button","btn","Close"); c.onclick = closeModal; row.append(c);
+  mbox.append(list, row); modal.classList.remove("hidden");
+  try{
+    const all = await lbAll(), tot = new Map();
+    [...new Set(all.map(x => x.deck))].forEach(id => bestBy(all.filter(x => x.deck===id)).forEach(x => {
+      const k = x.name.toLowerCase(), t = tot.get(k) || {name:x.name, pts:0, n:0}; t.pts += x.score; t.n++; tot.set(k, t);
+    }));
+    drawBoard(list, [...tot.values()].sort((a,b) => b.pts-a.pts || b.n-a.n).map(t => ({ name:t.name, main:t.pts+" pts", sub:t.n+" reviewer"+(t.n>1?"s":"")+" played" })));
+  }catch(e){ list.textContent = "Couldn't load the leaderboard. Check your internet."; }
+}
+
+/* saving a score when a quiz ends */
+async function submitScore(){
+  const note = $("qzLb"); note.textContent = "";
+  if(!lbOK){ note.textContent = "Retry-missed runs aren't ranked."; return; }
+  if(qs.length < 5){ note.textContent = "Play at least 5 items to get on the leaderboard."; return; }
+  if(!player){ note.textContent = "Set your name (top left) to get ranked."; return; }
+  note.textContent = "Saving your score…";
+  const rec = { name:player, deck:deckData.id, score:qscore, total:qs.length, type:cfg.type, time:cfg.time, ts:Date.now() };
+  try{
+    await lbAdd(rec);
+    const rows = bestBy((await lbAll()).filter(x => x.deck===deckData.id));
+    const k = rows.findIndex(x => x.name.toLowerCase()===player.toLowerCase());
+    note.textContent = `✅ Saved! You're #${k+1} of ${rows.length} on this leaderboard.`;
+  }catch(e){ note.textContent = "⚠️ Couldn't save your score. Check your internet."; }
+}
+const _sqLb = startQuiz;
+startQuiz = function(c, ignore){ lbOK = !ignore; _sqLb(c, ignore); };
+const _eqLb = endQuiz;
+endQuiz = function(){ _eqLb(); submitScore(); };
+
+/* leaderboard tab */
+const _smLb = setMode;
+setMode = function(m){
+  $("lbPanel").classList.toggle("hidden", m!=="lb");
+  $("tabLb").classList.toggle("on", m==="lb");
+  if(m==="lb"){
+    mode = "lb";
+    $("fcPanel").classList.add("hidden"); $("quizPanel").classList.add("hidden");
+    $("tabCards").classList.remove("on"); $("tabQuiz").classList.remove("on");
+    showBoard();
+  } else _smLb(m);
+};
+$("tabLb").onclick = () => setMode("lb");
+$("qzBoard").onclick = () => setMode("lb");
+$("lbHomeBtn").onclick = showOverall;
+paintWho(); if(!player) askName(false);
+
 window.addEventListener("hashchange", route);
 route();
 </script>
