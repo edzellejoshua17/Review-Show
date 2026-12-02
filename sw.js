@@ -1,7 +1,7 @@
 // Bump V whenever you change index.html or a deck, so installed copies refresh.
-const V = "review-show-v1";
+const V = "review-show-v2";
 const CORE = ["./", "index.html", "manifest.webmanifest", "icon-192.png", "icon-512.png",
-  "decks/investment-casting.js", "decks/non-metals.js", "decks/sand-casting.js"];
+  "decks/investment-casting.js", "decks/non-metals.js", "decks/sand-casting.js", "decks/materials-final-exam.js"];
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(V).then(c => Promise.allSettled(CORE.map(u => c.add(u)))).then(() => self.skipWaiting()));
