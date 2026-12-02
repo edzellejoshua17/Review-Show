@@ -4,6 +4,9 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Review Show</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#14072e">
+<link rel="apple-touch-icon" href="icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bungee&family=Fredoka:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
@@ -721,12 +724,16 @@ async function submitScore(){
   if(!player){ note.textContent = "Set your name (top left) to get ranked."; return; }
   note.textContent = "Saving your score…";
   const rec = { name:player, deck:deckData.id, score:qscore, total:qs.length, type:cfg.type, time:cfg.time, ts:Date.now() };
+  try{ await lbAdd(rec); }
+  catch(e){
+    const a = JSON.parse(localStorage.getItem(PEND)||"[]"); a.push(rec); localStorage.setItem(PEND, JSON.stringify(a));
+    note.textContent = "📴 You're offline. Your score is saved and will upload when you're back online."; return;
+  }
   try{
-    await lbAdd(rec);
     const rows = bestBy((await lbAll()).filter(x => x.deck===deckData.id));
     const k = rows.findIndex(x => x.name.toLowerCase()===player.toLowerCase());
     note.textContent = `✅ Saved! You're #${k+1} of ${rows.length} on this leaderboard.`;
-  }catch(e){ note.textContent = "⚠️ Couldn't save your score. Check your internet."; }
+  }catch(e){ note.textContent = "✅ Saved!"; }
 }
 const _sqLb = startQuiz;
 startQuiz = function(c, ignore){ lbOK = !ignore; _sqLb(c, ignore); };
@@ -749,6 +756,23 @@ $("tabLb").onclick = () => setMode("lb");
 $("qzBoard").onclick = () => setMode("lb");
 $("lbHomeBtn").onclick = showOverall;
 paintWho(); if(!player) askName(false);
+
+/* ---------- Offline app (PWA) ---------- */
+const PEND = "reviewer-pending";
+async function flushPending(){
+  if(!LB_URL) return;
+  const a = JSON.parse(localStorage.getItem(PEND)||"[]"); if(!a.length) return;
+  const left = [];
+  for(const r of a){ try{ await lbAdd(r); }catch(e){ left.push(r); } }
+  localStorage.setItem(PEND, JSON.stringify(left));
+}
+window.addEventListener("online", flushPending); flushPending();
+if("serviceWorker" in navigator && /^https?:$/.test(location.protocol)){
+  navigator.serviceWorker.register("sw.js").then(() => navigator.serviceWorker.ready).then(() => {
+    // while online, cache each reviewer's source file so it works offline too
+    DECKS.forEach(d => { if(d.source && d.source.file) fetch(d.source.file).catch(()=>{}); });
+  }).catch(()=>{});
+}
 
 window.addEventListener("hashchange", route);
 route();
